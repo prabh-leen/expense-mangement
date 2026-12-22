@@ -14,7 +14,7 @@ if ! command -v uv >/dev/null 2>&1; then
   exit 1
 fi
 if ! command -v npm >/dev/null 2>&1; then
-  echo "Node.js 20+ and npm are required. Install Node, then run ./start.sh again." >&2
+  echo "Node.js 22+ and npm are required. Install Node, then run ./start.sh again." >&2
   exit 1
 fi
 
@@ -28,7 +28,7 @@ if [ ! -d frontend/node_modules ]; then
 fi
 
 echo "→ Building the React app…"
-(cd frontend && npm run build >/dev/null)
+(cd frontend && VITE_LOCAL_API=false npm run build >/dev/null)
 
 mkdir -p backend/data
 if [ -f backend/data/server.pid ] && kill -0 "$(cat backend/data/server.pid)" 2>/dev/null; then

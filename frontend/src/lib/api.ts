@@ -1,21 +1,23 @@
-const API_BASE = (import.meta.env.VITE_API_URL ?? "").replace(/\/+$/, "");
+import { ApiError } from "./apiError";
+import { localRequest, type LocalRequestOptions } from "./local/localApi";
 
-/** Build an absolute URL for an API path (or a link served by the API). */
-export function apiUrl(path: string): string {
-  return `${API_BASE}${path.startsWith("/") ? path : `/${path}`}`;
-}
+export { ApiError };
 
 const TOKEN_KEY = "paisa_token";
 const USER_KEY = "paisa_user";
 
-export class ApiError extends Error {
-  status: number;
+const API_BASE = (import.meta.env.VITE_API_URL ?? "").replace(/\/+$/, "");
+const localDisabled = import.meta.env.VITE_LOCAL_API === "false";
 
-  constructor(message: string, status: number) {
-    super(message);
-    this.name = "ApiError";
-    this.status = status;
-  }
+/**
+ * True when the app is running without a separate backend (GitHub Pages mode).
+ * Set VITE_LOCAL_API=false to force the same-origin backend in local full-stack builds.
+ */
+export const isLocalApi = API_BASE === "" && !localDisabled;
+
+/** Build an absolute URL for an API path (or a link served by the API). */
+export function apiUrl(path: string): string {
+  return `${API_BASE}${path.startsWith("/") ? path : `/${path}`}`;
 }
 
 export function getToken(): string | null {
@@ -57,6 +59,17 @@ interface RequestOptions {
 }
 
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  if (isLocalApi) {
+    try {
+      return await localRequest<T>(path, options as LocalRequestOptions);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401 && !path.startsWith("/auth/")) {
+        window.dispatchEvent(new Event("paisa:unauthorized"));
+      }
+      throw error;
+    }
+  }
+
   const headers: Record<string, string> = { Accept: "application/json" };
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;

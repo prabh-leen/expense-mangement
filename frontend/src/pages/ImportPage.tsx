@@ -19,7 +19,8 @@ import {
 } from "lucide-react";
 import { EmptyState } from "../components/EmptyState";
 import { useToast } from "../context/ToastContext";
-import { api, apiUrl } from "../lib/api";
+import { api, apiUrl, isLocalApi } from "../lib/api";
+import { buildSampleStatementCsv } from "../lib/local/localApi";
 import {
   formatBytes,
   formatDate,
@@ -115,6 +116,18 @@ export function ImportPage() {
   const [resumingId, setResumingId] = useState<number | null>(null);
 
   const [success, setSuccess] = useState<ImportCommitResult | null>(null);
+  const [sampleHref, setSampleHref] = useState("");
+
+  useEffect(() => {
+    if (!isLocalApi) {
+      setSampleHref(apiUrl("/api/imports/sample-statement.csv"));
+      return;
+    }
+    const blob = new Blob([buildSampleStatementCsv()], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    setSampleHref(url);
+    return () => URL.revokeObjectURL(url);
+  }, []);
 
   const loadHistory = useCallback(async () => {
     try {
@@ -1127,8 +1140,8 @@ export function ImportPage() {
 
           <div className="mt-6 border-t border-line/70 pt-4">
             <a
-              href={apiUrl("/api/imports/sample-statement.csv")}
-              download
+              href={sampleHref}
+              download="paisa-sample-statement.csv"
               className="flex items-center justify-between gap-3 rounded-2xl bg-canvas/60 px-4 py-3 text-xs font-extrabold text-ink transition-colors hover:bg-canvas"
             >
               <span className="flex items-center gap-2.5">

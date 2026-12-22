@@ -24,7 +24,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
@@ -39,7 +39,9 @@ jobs:
           VITE_API_URL: ${{ vars.VITE_API_URL }}
         run: |
           if [ -z "$VITE_API_URL" ]; then
-            echo "::warning title=API URL not set::Set the repository variable VITE_API_URL to your deployed backend URL (for example https://paisa-api.onrender.com)."
+            echo "Building in browser-local mode: accounts, imports and splits stay in localStorage (no API server needed)."
+          else
+            echo "Building against external API: $VITE_API_URL"
           fi
           npm run build
           # GitHub Pages serves 404.html for unknown paths, which lets React Router handle deep links.
