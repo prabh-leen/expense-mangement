@@ -1,0 +1,27 @@
+[project]
+name = "paisa-backend"
+version = "0.1.0"
+description = "Paisa expense manager API"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115,<1.0",
+    "uvicorn[standard]>=0.34",
+    "sqlalchemy>=2.0",
+    "pydantic-settings>=2.7",
+    "python-multipart>=0.0.20",
+    "PyJWT>=2.10",
+    "email-validator>=2.2",
+    "openpyxl>=3.1",
+    "pdfplumber>=0.11",
+    "python-dateutil>=2.9",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "httpx>=0.28",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

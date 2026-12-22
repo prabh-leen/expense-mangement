@@ -1,0 +1,23 @@
+# Local toolchain (Node binary used in this workspace)
+.tools/
+
+# Python
+backend/.venv/
+backend/.env
+backend/data/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+*.tsbuildinfo
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/
+*.log
