@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: paisa-api
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        value: sqlite:////app/data/paisa.db
+      - key: UPLOADS_DIR
+        value: /app/data/uploads
+      - key: JWT_SECRET
+        generateValue: true
+      - key: CORS_ORIGINS
+        value: https://prabh-leen.github.io
+      - key: SEED_DEMO
+        value: "true"

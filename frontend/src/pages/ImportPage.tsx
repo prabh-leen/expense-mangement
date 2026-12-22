@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { EmptyState } from "../components/EmptyState";
 import { useToast } from "../context/ToastContext";
-import { api } from "../lib/api";
+import { api, apiUrl } from "../lib/api";
 import {
   formatBytes,
   formatDate,
@@ -1127,7 +1127,7 @@ export function ImportPage() {
 
           <div className="mt-6 border-t border-line/70 pt-4">
             <a
-              href="/api/imports/sample-statement.csv"
+              href={apiUrl("/api/imports/sample-statement.csv")}
               download
               className="flex items-center justify-between gap-3 rounded-2xl bg-canvas/60 px-4 py-3 text-xs font-extrabold text-ink transition-colors hover:bg-canvas"
             >

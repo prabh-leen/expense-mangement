@@ -151,6 +151,40 @@ Money is stored and returned as **integer paise** throughout the API (₹1,234.5
 
 ---
 
+## Deploy: GitHub Pages + hosted API
+
+GitHub Pages serves static files, so the React app is deployed there while the FastAPI API runs separately (for example on Render).
+
+### 1. Deploy the API
+
+The repo includes a `backend/Dockerfile` and a Render Blueprint (`render.yaml`).
+
+- Render: **New → Blueprint**, select this repository, and apply `render.yaml`. It creates the `paisa-api` service with a generated `JWT_SECRET` and CORS for `https://prabh-leen.github.io`.
+- The free Render plan uses ephemeral storage, so accounts and imports reset when the service restarts or redeploys. For persistent data, add a Render disk mounted at `/app/data` (paid plan) or provide an external PostgreSQL `DATABASE_URL`.
+- Note the public URL, for example `https://paisa-api.onrender.com`.
+- If you host elsewhere, set `CORS_ORIGINS=https://prabh-leen.github.io` and a strong `JWT_SECRET`.
+
+### 2. Point Pages at the API
+
+In GitHub: **Settings → Secrets and variables → Actions → Variables → New repository variable**:
+
+| Name | Value |
+|---|---|
+| `VITE_API_URL` | Your backend URL, e.g. `https://paisa-api.onrender.com` (no trailing slash) |
+
+Then ensure **Settings → Pages → Build and deployment → Source** is **GitHub Actions**. Pushing to `main` triggers `.github/workflows/deploy-pages.yml`, which builds the frontend with `VITE_BASE_PATH=/expense-mangement/` and deploys it to `https://prabh-leen.github.io/expense-mangement/`.
+
+For a manual production build:
+
+```bash
+cd frontend
+VITE_BASE_PATH=/expense-mangement/ VITE_API_URL=https://your-api.example.com npm run build
+```
+
+The API URL is baked in at build time because Vite variables are public. The frontend calls `${VITE_API_URL}/api/...`; when `VITE_API_URL` is unset it falls back to same-origin `/api`, which is what `./start.sh` uses locally.
+
+---
+
 ## Known limitations & good next steps
 
 - **Scanned/image-only PDF statements** are not supported (no OCR yet). CSV/XLSX are the most reliable; PDF layouts vary by bank — always check the review screen.

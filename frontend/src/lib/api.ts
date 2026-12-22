@@ -1,3 +1,10 @@
+const API_BASE = (import.meta.env.VITE_API_URL ?? "").replace(/\/+$/, "");
+
+/** Build an absolute URL for an API path (or a link served by the API). */
+export function apiUrl(path: string): string {
+  return `${API_BASE}${path.startsWith("/") ? path : `/${path}`}`;
+}
+
 const TOKEN_KEY = "paisa_token";
 const USER_KEY = "paisa_user";
 
@@ -64,7 +71,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
 
   let response: Response;
   try {
-    response = await fetch(`/api${path}`, {
+    response = await fetch(apiUrl(`/api${path}`), {
       method: options.method ?? (body ? "POST" : "GET"),
       headers,
       body,
