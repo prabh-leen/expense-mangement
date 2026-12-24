@@ -68,6 +68,7 @@ export interface LocalRequestOptions {
   body?: unknown;
   formData?: FormData;
   signal?: AbortSignal;
+  onProgress?: (message: string) => void;
 }
 
 const TOKEN_KEY = "paisa_token";
@@ -848,7 +849,12 @@ async function handle(
 
     let result;
     try {
-      result = await parseStatement(await file.arrayBuffer(), filename, password || null);
+      result = await parseStatement(
+        await file.arrayBuffer(),
+        filename,
+        password || null,
+        options.onProgress,
+      );
     } catch (error) {
       if (error instanceof StatementParseError) throw new ApiError(error.message, 400);
       throw error;

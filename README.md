@@ -3,10 +3,10 @@
 Paisa is a local-first expense manager built for Indian bank statements. Upload a CSV, Excel or PDF statement, get clean categorised transactions (Zepto → Groceries, Zomato → Food & Dining, CRED card payments → excluded transfers), see where the month went, and split shared bills without the awkward maths.
 
 It runs in two modes with the same UI:
-- **Browser-local (default for static builds, including GitHub Pages):** all accounts, imports, categorisation, dashboard maths and splits run in the browser with no API server. Data lives in `localStorage`, and statements are parsed locally with SheetJS and PDF.js.
+- **Browser-local (default for static builds, including GitHub Pages):** all accounts, imports, categorisation, dashboard maths and splits run in the browser with no API server. Data lives in `localStorage`, statements are parsed locally with SheetJS and PDF.js, and scanned PDF statements are OCR'd in-browser with Tesseract.js — no API token or upload.
 - **Full-stack:** the same React app talks to the included FastAPI + SQLAlchemy + SQLite backend (used by `./start.sh`, `npm run dev`, or a hosted API).
 
-**Stack:** FastAPI + SQLAlchemy + SQLite on the backend (optional), React + TypeScript + Vite + Tailwind CSS + Recharts on the frontend, plus `xlsx` and `pdfjs-dist` for in-browser imports.
+**Stack:** FastAPI + SQLAlchemy + SQLite on the backend (optional), React + TypeScript + Vite + Tailwind CSS + Recharts on the frontend, plus `xlsx`, `pdfjs-dist` and `tesseract.js` for in-browser imports and OCR.
 
 ---
 
@@ -36,7 +36,7 @@ npm run build
 npm run preview
 ```
 
-Open the preview URL — the app seeds the demo workspace in the browser and stores everything in `localStorage`. No Python server or database is needed. Use **Import statement** to try CSV, XLSX or PDF uploads; parsing, categorisation, duplicate checks and split balances all happen client-side.
+Open the preview URL — the app seeds the demo workspace in the browser and stores everything in `localStorage`. No Python server or database is needed. Use **Import statement** to try CSV, XLSX, PDF or scanned-PDF uploads; parsing, OCR, categorisation, duplicate checks and split balances all happen client-side. `npm run build` automatically copies the OCR worker, WebAssembly core and English language data into `dist/ocr`.
 
 ### Development mode
 
@@ -64,7 +64,7 @@ cd frontend && npm run build       # TypeScript check + production build
 ### 1. Statement import
 - **CSV, XLSX and PDF** uploads up to 10 MB, with drag-and-drop.
 - Handles bank CSV quirks: preamble rows, comma/semicolon/tab separators, `Withdrawal`/`Deposit` columns, signed `Amount` columns, `DR`/`CR` or `Debit`/`Credit` type columns, and Indian date formats (`01/12/2026` = 1 December).
-- **PDFs:** password-protected PDFs are supported (password is used only to open the file and never stored). In backend mode, table extraction is tried first, then a best-effort text-line parser; in browser-local mode, PDF.js extracts the text layer and parses it with the same heuristics.
+- **PDFs:** password-protected PDFs are supported (password is used only to open the file and never stored). In backend mode, table extraction is tried first, then a best-effort text-line parser. In browser-local mode, PDF.js extracts the text layer and parses it with the same heuristics; if a PDF has no text layer (a scanned/image-only statement), pages are rendered locally and OCR'd with Tesseract.js using the bundled English model. No API token, cloud OCR service or network upload is used. OCR runs per page and can take a few seconds; check the review screen carefully, especially for rotated or low-quality scans.
 - **Review before saving:** every parsed row is shown with date, merchant, narration, suggested category and amount. Change categories, uncheck rows, cancel, or confirm.
 - **Duplicate protection:** re-uploading the same statement flags already-imported rows and skips them. Identical legit rows inside a single statement still import separately.
 - **Import history:** completed, awaiting-review and cancelled imports, with resume for anything left under review.
@@ -136,7 +136,8 @@ Txn Date,Narration,Withdrawal Amt.,Deposit Amt.,Closing Balance
     │   ├── context/             # auth + toasts
     │   └── lib/
     │       ├── api.ts           # picks browser-local or HTTP backend
-    │       └── local/           # localStorage DB, parser, categorizer, demo seed
+    │       └── local/           # localStorage DB, parser + OCR, categorizer, demo seed
+    ├── scripts/                 # copies self-hosted Tesseract.js OCR assets on build
     └── package.json
 ```
 
@@ -173,7 +174,7 @@ The live site is fully static: **https://prabh-leen.github.io/expense-mangement/
 
 No backend, database or repository variable is required. Pushing to `main` triggers `.github/workflows/deploy-pages.yml`, which:
 
-1. Installs and builds the frontend with Node 22 and `VITE_BASE_PATH=/expense-mangement/`.
+1. Installs and builds the frontend with Node 22 and `VITE_BASE_PATH=/expense-mangement/`. The prebuild step copies the self-hosted OCR worker, core and English model into `dist/ocr`.
 2. Leaves `VITE_API_URL` unset (unless you explicitly add it as a repository variable), so the build uses the browser-local engine.
 3. Copies `dist/index.html` to `dist/404.html` so React Router deep links work on Pages.
 4. Uploads and deploys the static artifact to GitHub Pages.
@@ -202,7 +203,7 @@ The workflow then builds against `${VITE_API_URL}/api/...` instead of the in-bro
 ## Known limitations & good next steps
 
 - **Browser-local storage is per-browser and finite.** Workspaces live in `localStorage` (typically a ~5 MB budget per origin), so very large transaction/import histories can hit quota limits. There is no cloud sync, backup or multi-device sharing in static mode; clearing browser storage erases that workspace. Export/backup and IndexedDB storage would be sensible next steps.
-- **Scanned/image-only PDF statements** are not supported (no OCR yet). CSV/XLSX are the most reliable; PDF layouts vary by bank — always check the review screen. Browser-local PDF imports read the PDF text layer only (no server-side table extraction), so complex layouts may need a CSV/XLSX export.
+- **Scanned/image-only PDF statements** work in browser-local mode via in-browser OCR, but OCR is English-only and depends on scan quality: low-resolution, skewed, handwritten or noisy scans can misread dates, amounts or merchants. Always check the review screen before importing. OCR is not run in hosted-API mode. CSV/XLSX are the most reliable; PDF layouts vary by bank, so complex layouts may still need a CSV/XLSX export.
 - Budgets, recurring-expense detection, receipt capture, multi-currency, and account editing/deletion are not included yet.
 - Authentication is local email/password; there is no password reset or email verification flow.
 - In full-stack mode, state is stored in SQLite with `create_all` (no migration tool configured). The schema avoids SQLite-only types, so moving to PostgreSQL is straightforward.

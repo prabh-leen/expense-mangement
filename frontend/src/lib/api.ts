@@ -56,6 +56,7 @@ interface RequestOptions {
   body?: unknown;
   formData?: FormData;
   signal?: AbortSignal;
+  onProgress?: (message: string) => void;
 }
 
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -138,7 +139,7 @@ export const api = {
   delete<T = void>(path: string): Promise<T> {
     return request<T>(path, { method: "DELETE" });
   },
-  upload<T>(path: string, formData: FormData): Promise<T> {
-    return request<T>(path, { method: "POST", formData });
+  upload<T>(path: string, formData: FormData, onProgress?: (message: string) => void): Promise<T> {
+    return request<T>(path, { method: "POST", formData, onProgress });
   },
 };

@@ -4,7 +4,10 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
+    "prepare-ocr": "node scripts/copy-ocr-assets.mjs",
+    "predev": "npm run prepare-ocr",
     "dev": "vite",
+    "prebuild": "npm run prepare-ocr",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit"
@@ -12,12 +15,14 @@
   "dependencies": {
     "@fontsource-variable/manrope": "^5.2.5",
     "@fontsource-variable/newsreader": "^5.2.5",
+    "@tesseract.js-data/eng": "^1.0.0",
     "lucide-react": "^0.511.0",
     "pdfjs-dist": "^6.5.438",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "react-router-dom": "^7.6.2",
     "recharts": "^3.11.3",
+    "tesseract.js": "^7.0.0",
     "xlsx": "^0.18.5"
   },
   "devDependencies": {

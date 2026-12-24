@@ -59,6 +59,8 @@ function parserLabel(parser: string | null): string | null {
       return "PDF tables";
     case "pdf-text":
       return "PDF text · best-effort";
+    case "pdf-ocr":
+      return "PDF OCR · in-browser";
     default:
       return null;
   }
@@ -105,6 +107,7 @@ export function ImportPage() {
   const [pdfPassword, setPdfPassword] = useState("");
   const [dragOver, setDragOver] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [uploadStatus, setUploadStatus] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
 
   const [preview, setPreview] = useState<ImportPreview | null>(null);
@@ -222,8 +225,9 @@ export function ImportPage() {
     if (fileExt === "pdf" && pdfPassword) form.append("password", pdfPassword);
 
     setUploading(true);
+    setUploadStatus(null);
     try {
-      const result = await api.upload<ImportPreview>("/imports/upload", form);
+      const result = await api.upload<ImportPreview>("/imports/upload", form, setUploadStatus);
       setPreview(result);
       setRows(result.rows);
       setIncluded(new Set(result.rows.filter((row) => !row.duplicate).map((row) => row.row_index)));
@@ -238,6 +242,7 @@ export function ImportPage() {
       setUploadError(err instanceof Error ? err.message : "Could not read that statement.");
     } finally {
       setUploading(false);
+      setUploadStatus(null);
     }
   };
 
@@ -914,7 +919,7 @@ export function ImportPage() {
 
           <div className="mt-6 grid gap-3 sm:grid-cols-3">
             {[
-              { title: "1 · Upload", copy: "CSV, Excel or PDF e-statement." },
+              { title: "1 · Upload", copy: "CSV, Excel or PDF — scans use in-browser OCR." },
               { title: "2 · Review", copy: "Check each row before it's saved." },
               { title: "3 · Understand", copy: "See categories and split big bills." },
             ].map((step) => (
@@ -1122,7 +1127,7 @@ export function ImportPage() {
               {uploading ? (
                 <>
                   <LoaderCircle size={17} className="animate-spin" />
-                  Reading your statement…
+                  {uploadStatus ?? "Reading your statement…"}
                 </>
               ) : (
                 <>

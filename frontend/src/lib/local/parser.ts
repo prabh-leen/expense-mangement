@@ -229,7 +229,7 @@ function findHeader(rows: unknown[][]): { index: number; mapping: HeaderMapping 
 }
 
 function looksCredit(text: string): boolean {
-  return /CREDIT|REFUND|REVERSAL|SALARY|RECEIVED|DEPOSIT|CASHBACK|INTEREST/i.test(text);
+  return /CREDIT(?!\s*CARD)|REFUND|REVERSAL|SALARY|RECEIVED|DEPOSIT|CASHBACK|INTEREST/i.test(text);
 }
 
 function typeDirection(value: unknown): "credit" | "debit" | null {
@@ -440,11 +440,43 @@ export function detectBank(text: string): string | null {
   return null;
 }
 
+const DESCRIPTION_DRCR_RE = /(?<![\/A-Za-z])(?:DR|CR)\.?(?![\/A-Za-z])/gi;
+const PDF_CONTINUATION_STOP_RE =
+  /\b(?:statement|account|period|withdrawal|deposit|closing|balance|opening|page|total|branch|ifsc|micr|address|narration|particulars)\b/i;
+const PDF_CONTINUATION_HINT_RE =
+  /\/|\b(?:UPI|NEFT|IMPS|RTGS|ACH|ATM|POS|NACH|ECS|CHQ|REFUND|REVERSAL|PAYMENT|PURCHASE|TRANSFER)\b/i;
+
+function normalizePdfLine(rawLine: string): string {
+  return rawLine.replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function isNarrationContinuation(line: string): boolean {
+  if (!line || LINE_START_RE.test(line)) return false;
+  if (Array.from(line.matchAll(PDF_AMOUNT_RE)).length > 0) return false;
+  if (PDF_CONTINUATION_STOP_RE.test(line)) return false;
+  return PDF_CONTINUATION_HINT_RE.test(line);
+}
+
+function cleanPdfDescription(value: string): string {
+  let text = value
+    .replace(/^[\s\-|]+|[\s\-|]+$/g, "")
+    .replace(DESCRIPTION_DRCR_RE, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  for (let i = 0; i < 2; i += 1) {
+    text = text.replace(/\s+(?:[A-Z]{1,2}|[|\[\]()/\\]{1,4})$/g, "").trim();
+  }
+  return text.replace(/^[\s\-|]+|[\s\-|]+$/g, "");
+}
+
 export function parsePdfTextLines(text: string): ParsedRow[] {
+  const lines = text.split(/\r?\n/).map(normalizePdfLine).filter(Boolean);
+  const isTransactionLine = lines.map((line) => LINE_START_RE.test(line));
+  const consumed = new Set<number>();
   const parsed: ParsedRow[] = [];
-  for (const rawLine of text.split(/\r?\n/)) {
-    const line = rawLine.replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
-    if (!line) continue;
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
     const match = line.match(LINE_START_RE);
     if (!match) continue;
     const txnDate = parseDateValue(match[1]);
@@ -470,20 +502,57 @@ export function parsePdfTextLines(text: string): ParsedRow[] {
       amountMatches.length >= 2
         ? Math.min(chosenIndex, amountMatches[amountMatches.length - 2].index ?? chosenIndex)
         : chosenIndex;
-    let description = rest.slice(0, cut).replace(/^[\s\-|]+|[\s\-|]+$/g, "");
-    description = description.replace(DRCR_ANY_RE, " ").replace(/\s+/g, " ").replace(/^[\s\-|]+|[\s\-|]+$/g, "");
+    const lineDescription = rest.slice(0, cut).replace(/^[\s\-|]+|[\s\-|]+$/g, "");
+
+    // Some PDF/OCR layouts place the first narration line just above the dated
+    // line (for example the UPI reference). Pull adjacent continuation lines
+    // back into this transaction so merchant matching still sees them.
+    const leading: string[] = [];
+    let before = index - 1;
+    while (
+      before >= 0 &&
+      !consumed.has(before) &&
+      !isTransactionLine[before] &&
+      isNarrationContinuation(lines[before])
+    ) {
+      leading.unshift(lines[before]);
+      consumed.add(before);
+      before -= 1;
+    }
+
+    const trailing: string[] = [];
+    let after = index + 1;
+    while (
+      after < lines.length &&
+      !consumed.has(after) &&
+      !isTransactionLine[after] &&
+      isNarrationContinuation(lines[after])
+    ) {
+      // A continuation line directly before the next dated row belongs to that
+      // next transaction, not this one.
+      if (after + 1 < lines.length && isTransactionLine[after + 1]) break;
+      trailing.push(lines[after]);
+      consumed.add(after);
+      after += 1;
+    }
+
+    const rawDescription = [...leading, lineDescription, ...trailing].join(" ");
+    const description = cleanPdfDescription(rawDescription);
     if (!description) continue;
 
     const drcrAtEnd = rest.match(DRCR_END_RE);
     const markerSlice = rest.slice(Math.max(0, chosenIndex - 5), chosenIndex + chosen[0].length + 5);
     const marker = markerSlice.match(DRCR_ANY_RE);
+    const descriptionMarker = rawDescription.match(DRCR_ANY_RE);
     let direction: "debit" | "credit";
     if (drcrAtEnd) {
       direction = drcrAtEnd[1].toUpperCase().startsWith("C") ? "credit" : "debit";
     } else if (marker) {
       direction = marker[0].toUpperCase().startsWith("CR") ? "credit" : "debit";
+    } else if (descriptionMarker) {
+      direction = descriptionMarker[0].toUpperCase().startsWith("CR") ? "credit" : "debit";
     } else {
-      direction = looksCredit(description) ? "credit" : "debit";
+      direction = looksCredit(rawDescription) ? "credit" : "debit";
     }
     parsed.push({ date: txnDate, description, amount_paise: amount, direction });
   }
@@ -530,10 +599,108 @@ function linesFromPdfItems(items: unknown[]): string {
   return lines.join("\n");
 }
 
+function ocrAssetBase(): string {
+  const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+  return new URL(`${base}/ocr`, window.location.origin).href;
+}
+
+async function ocrPdfPages(
+  pdf: import("pdfjs-dist").PDFDocumentProxy,
+  onProgress?: (message: string) => void,
+): Promise<string> {
+  let tesseract: typeof import("tesseract.js");
+  try {
+    tesseract = await import("tesseract.js");
+  } catch {
+    throw new StatementParseError("OCR support could not be loaded.");
+  }
+
+  const base = ocrAssetBase();
+  let lastMessage = "";
+  let currentPage = 0;
+  const report = (message: string) => {
+    if (message === lastMessage) return;
+    lastMessage = message;
+    onProgress?.(message);
+  };
+
+  report("Scanned PDF detected — preparing in-browser OCR…");
+  let worker: Awaited<ReturnType<typeof tesseract.createWorker>>;
+  try {
+    worker = await tesseract.createWorker("eng", tesseract.OEM.LSTM_ONLY, {
+      workerPath: `${base}/worker.min.js`,
+      workerBlobURL: false,
+      corePath: base,
+      langPath: base,
+      logger: (message) => {
+        if (message.status === "recognizing text") {
+          report(`Reading scanned page ${currentPage} of ${pdf.numPages}…`);
+        } else if (message.status === "loading language traineddata") {
+          report("Loading OCR language data…");
+        } else if (message.status === "loading tesseract core") {
+          report("Preparing OCR engine…");
+        } else if (message.status === "initializing tesseract" || message.status === "initializing api") {
+          report("Starting OCR…");
+        }
+      },
+    });
+  } catch {
+    throw new StatementParseError(
+      "OCR could not start. Make sure this page loaded completely, then try again.",
+    );
+  }
+
+  try {
+    await worker.setParameters({
+      preserve_interword_spaces: "1",
+      tessedit_pageseg_mode: tesseract.PSM.SINGLE_BLOCK,
+    });
+    const textParts: string[] = [];
+    for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
+      currentPage = pageNumber;
+      report(`Reading scanned page ${pageNumber} of ${pdf.numPages}…`);
+      const page = await pdf.getPage(pageNumber);
+      const baseViewport = page.getViewport({ scale: 1 });
+      const scale = Math.min(4.5, Math.max(2, 2200 / Math.max(1, baseViewport.width)));
+      const viewport = page.getViewport({ scale });
+      const padding = 32;
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.ceil(viewport.width) + padding * 2;
+      canvas.height = Math.ceil(viewport.height) + padding * 2;
+      const context = canvas.getContext("2d", { willReadFrequently: true });
+      if (!context) {
+        page.cleanup();
+        throw new StatementParseError("Your browser could not prepare the scanned page for OCR.");
+      }
+      context.fillStyle = "#ffffff";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.imageSmoothingEnabled = true;
+      context.imageSmoothingQuality = "high";
+      try {
+        await page.render({
+          canvas,
+          viewport,
+          transform: [1, 0, 0, 1, padding, padding],
+        }).promise;
+        const result = await worker.recognize(canvas);
+        textParts.push(result.data.text ?? "");
+      } finally {
+        page.cleanup();
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+    }
+    return textParts.join("\n");
+  } finally {
+    await worker.terminate();
+  }
+}
+
 async function parsePdf(
   data: Uint8Array,
   filename: string,
   password: string | null,
+  onProgress?: (message: string) => void,
 ): Promise<ParseResult> {
   let pdfjs: typeof import("pdfjs-dist");
   try {
@@ -575,14 +742,32 @@ async function parsePdf(
     if (rows.length > 0) {
       return { rows, bank_name: bank, parser: "pdf-text" };
     }
+
+    // No text layer (or layout OCR can understand better): render the pages
+    // locally and run Tesseract.js. No API token, upload or network call is made.
+    let ocrText = "";
+    try {
+      ocrText = await ocrPdfPages(pdf, onProgress);
+    } catch (error) {
+      if (error instanceof StatementParseError) throw error;
+      throw new StatementParseError(
+        "Could not run OCR on this scanned PDF. Try a clearer scan or export a CSV/Excel statement.",
+      );
+    }
+    const ocrRows = parsePdfTextLines(ocrText);
+    if (ocrRows.length > 0) {
+      return {
+        rows: ocrRows,
+        bank_name: detectBank(ocrText) ?? bank,
+        parser: "pdf-ocr",
+      };
+    }
+    throw new StatementParseError(
+      "Could not find transactions in this PDF, even after OCR. Try a clearer scan, or export a CSV/Excel statement from your bank.",
+    );
   } finally {
     void loadingTask?.destroy();
   }
-
-  throw new StatementParseError(
-    "Could not extract transactions from this PDF. Scanned/image PDFs need OCR (not supported yet). " +
-      "Try exporting a CSV or Excel statement from your bank instead.",
-  );
 }
 
 export function fileExtension(filename: string): string {
@@ -595,6 +780,7 @@ export async function parseStatement(
   buffer: ArrayBuffer,
   filename: string,
   password?: string | null,
+  onProgress?: (message: string) => void,
 ): Promise<ParseResult> {
   const data = new Uint8Array(buffer);
   if (data.byteLength === 0) throw new StatementParseError("The uploaded file is empty.");
@@ -616,7 +802,7 @@ export async function parseStatement(
     rows = await parseXlsx(data);
     parser = "xlsx";
   } else {
-    const result = await parsePdf(data, filename, password ?? null);
+    const result = await parsePdf(data, filename, password ?? null, onProgress);
     rows = result.rows;
     bank = result.bank_name;
     parser = result.parser;
